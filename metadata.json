@@ -1,0 +1,6 @@
+{
+  "name": "Promptify",
+  "description": "Gerenciador de Prompts inteligente com organização por pastas, tags, favorito e editor Markdown completo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
