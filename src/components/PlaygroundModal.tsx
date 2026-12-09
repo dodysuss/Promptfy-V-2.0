@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { supabase } from '../lib/supabase';
+import { fetchPlaygroundRuns, savePlaygroundRun, registerUse } from '../lib/promptService';
+import type { PlaygroundRun } from '../types';
 import { cn } from '../lib/utils';
 import type { Prompt } from '../types';
 import Markdown from 'react-markdown';
@@ -67,6 +70,31 @@ export function PlaygroundModal({ isOpen, onClose, prompt }: PlaygroundModalProp
   const [executionStats, setExecutionStats] = useState<{ timeMs?: number; model?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [history, setHistory] = useState<Array<{ id: string; timestamp: string; response: string; prompt: string }>>([]);
+
+  const runToHistoryItem = (run: PlaygroundRun) => ({
+    id: run.id,
+    timestamp: new Date(run.created_at).toLocaleString('pt-BR', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }),
+    response: run.response_text || run.error_message || '',
+    prompt: run.prompt_text,
+  });
+
+  // Histórico salvo no Supabase (tabela playground_runs)
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    fetchPlaygroundRuns(prompt?.id ?? null)
+      .then(runs => {
+        if (!cancelled) setHistory(runs.map(runToHistoryItem));
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [prompt?.id, isOpen]);
   const [activeTab, setActiveTab] = useState<'variables' | 'compiled' | 'history'>('variables');
 
   // Load prompt data on select/open
@@ -121,9 +149,15 @@ export function PlaygroundModal({ isOpen, onClose, prompt }: PlaygroundModalProp
     const startTime = Date.now();
 
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+
       const res = await fetch('/api/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
         body: JSON.stringify({
           prompt: compiledPrompt,
           systemInstruction,
@@ -142,15 +176,23 @@ export function PlaygroundModal({ isOpen, onClose, prompt }: PlaygroundModalProp
       const timeMs = data.executionTimeMs || (Date.now() - startTime);
       setExecutionStats({ timeMs, model });
 
-      setHistory(prev => [
-        {
-          id: Date.now().toString(),
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          response: data.text,
-          prompt: compiledPrompt,
-        },
-        ...prev,
-      ]);
+      try {
+        const saved = await savePlaygroundRun({
+          prompt_id: prompt?.id ?? null,
+          model,
+          temperature,
+          system_instruction: systemInstruction || null,
+          variable_values: variableValues,
+          prompt_text: compiledPrompt,
+          response_text: data.text,
+          error_message: null,
+          execution_time_ms: timeMs,
+        });
+        setHistory(prev => [runToHistoryItem(saved), ...prev]);
+        if (prompt?.id) void registerUse(prompt.id);
+      } catch {
+        toast.error('A resposta chegou, mas não foi possível salvar no histórico.');
+      }
 
       toast.success('Prompt executado com sucesso!');
     } catch (err: any) {
@@ -349,7 +391,7 @@ export function PlaygroundModal({ isOpen, onClose, prompt }: PlaygroundModalProp
               {activeTab === 'history' && (
                 <div className="space-y-3">
                   {history.length === 0 ? (
-                    <p className="text-xs text-[#707a6f] text-center py-8">Nenhuma execução realizada nesta sessão.</p>
+                    <p className="text-xs text-[#707a6f] text-center py-8">Nenhuma execução salva para este prompt.</p>
                   ) : (
                     history.map((item) => (
                       <div key={item.id} className="bg-white p-3 rounded-2xl border border-[#bfc9bd]/60 shadow-2xs space-y-2">

@@ -4,16 +4,90 @@ import { PromptList } from './components/PromptList';
 import { PromptDetail } from './components/PromptDetail';
 import { CreatePromptModal } from './components/CreatePromptModal';
 import { PlaygroundModal } from './components/PlaygroundModal';
-import { localStore } from './lib/supabase';
-import { fetchPromptsMongo, savePromptMongo, deletePromptMongo, checkMongoStatus, MongoStatus } from './lib/mongoService';
+import { AuthScreen } from './components/AuthScreen';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
+import {
+  fetchPrompts,
+  fetchFolders,
+  savePrompt,
+  deletePrompt,
+  setFavorite,
+  type SavePromptInput,
+} from './lib/promptService';
 import type { Prompt, Folder, ViewMode } from './types';
+import type { Session } from '@supabase/supabase-js';
 import { Toaster, toast } from 'react-hot-toast';
-import { Menu, Search, Bell, HelpCircle, Bot, Database } from 'lucide-react';
+import { Menu, Search, Bell, HelpCircle, Bot, Loader2 } from 'lucide-react';
 
+const toasterOptions = {
+  style: {
+    background: '#1b1c19',
+    color: '#ffffff',
+    borderRadius: '12px',
+    fontSize: '13px',
+    fontWeight: 600,
+    padding: '12px 16px',
+    boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)'
+  }
+};
+
+/** Decide entre a tela de login e a biblioteca, conforme a sessão do Supabase Auth. */
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setCheckingSession(false);
+      return;
+    }
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setCheckingSession(false);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  if (!isSupabaseConfigured) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[#fcfbf6] text-[#1b1c19] font-sans">
+        <div className="max-w-md text-center space-y-2">
+          <h1 className="text-xl font-extrabold text-[#0f612d]">Supabase não configurado</h1>
+          <p className="text-sm text-[#404940]">
+            Defina <code>VITE_SUPABASE_URL</code> e <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> no arquivo <code>.env</code> e reinicie o app.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#fcfbf6]">
+        <Loader2 className="animate-spin text-[#0f612d]" size={28} />
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <AuthScreen />
+        <Toaster position="bottom-right" toastOptions={toasterOptions} />
+      </>
+    );
+  }
+
+  return <PromptLibrary key={session.user.id} session={session} />;
+}
+
+function PromptLibrary({ session }: { session: Session }) {
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [mongoStatus, setMongoStatus] = useState<MongoStatus>({ configured: false, connected: false });
+  const [loading, setLoading] = useState(true);
   
   const [viewMode, setViewMode] = useState<ViewMode>('all');
   const [activeFilterId, setActiveFilterId] = useState<string | null>(null);
@@ -29,54 +103,67 @@ export default function App() {
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
-  // Initialize data and load prompts from MongoDB or local store
-  useEffect(() => {
-    const initData = async () => {
-      const status = await checkMongoStatus();
-      setMongoStatus(status);
+  const reloadData = async () => {
+    const [loadedPrompts, loadedFolders] = await Promise.all([fetchPrompts(), fetchFolders()]);
+    setPrompts(loadedPrompts);
+    setFolders(loadedFolders);
+  };
 
-      const loadedPrompts = await fetchPromptsMongo();
-      setPrompts(loadedPrompts);
-      setFolders(localStore.getFolders());
-    };
-    initData();
+  // Carrega prompts e pastas do Supabase
+  useEffect(() => {
+    reloadData()
+      .catch((err) => toast.error(err?.message || 'Não foi possível carregar sua biblioteca.'))
+      .finally(() => setLoading(false));
   }, []);
 
-  const handleCreatePrompt = async (data: any) => {
-    let finalFolderId = data.folder_id;
-    if (data.folder_id === 'NEW_FOLDER' && data.new_folder_name) {
-       const newFolder = localStore.createFolder(data.new_folder_name);
-       setFolders(localStore.getFolders());
-       finalFolderId = newFolder.id;
-    }
-
-    const saved = await savePromptMongo({
-      ...data,
-      folder_id: finalFolderId
-    });
-
-    if (saved) {
-      const updatedPrompts = await fetchPromptsMongo();
-      setPrompts(updatedPrompts);
+  const handleCreatePrompt = async (data: SavePromptInput): Promise<boolean> => {
+    try {
+      const saved = await savePrompt(data);
+      await reloadData();
       setIsCreateModalOpen(false);
       setPromptToEdit(null);
       setSelectedPromptId(saved.id);
       toast.success(data.id ? 'Prompt atualizado com sucesso!' : 'Novo prompt cadastrado com sucesso!');
+      return true;
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível salvar o prompt.');
+      return false;
     }
   };
 
   const handleDeletePrompt = async (id: string) => {
-    await deletePromptMongo(id);
-    const updatedPrompts = await fetchPromptsMongo();
-    setPrompts(updatedPrompts);
-    if (selectedPromptId === id) setSelectedPromptId(null);
-    toast.success('Prompt removido do repositório.');
+    try {
+      await deletePrompt(id);
+      setPrompts(prev => prev.filter(p => p.id !== id));
+      if (selectedPromptId === id) setSelectedPromptId(null);
+      toast.success('Prompt removido do repositório.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível apagar o prompt.');
+    }
   };
 
-  const handleToggleFavorite = (id: string) => {
-    localStore.toggleFavorite(id);
-    setPrompts(localStore.getPrompts());
+  const handleToggleFavorite = async (id: string) => {
+    const current = prompts.find(p => p.id === id);
+    if (!current) return;
+    const next = !current.is_favorite;
+    setPrompts(prev => prev.map(p => (p.id === id ? { ...p, is_favorite: next } : p)));
+    try {
+      await setFavorite(id, next);
+    } catch (err: any) {
+      setPrompts(prev => prev.map(p => (p.id === id ? { ...p, is_favorite: current.is_favorite } : p)));
+      toast.error(err?.message || 'Não foi possível atualizar o favorito.');
+    }
   };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+  };
+
+  const userMeta = (session.user.user_metadata ?? {}) as Record<string, unknown>;
+  const userName =
+    (typeof userMeta.name === 'string' && userMeta.name) ||
+    session.user.email?.split('@')[0] ||
+    'Usuário';
 
 
   const handleOpenPlayground = (targetPrompt?: Prompt | null) => {
@@ -123,16 +210,6 @@ export default function App() {
 
   return (
     <div className="bg-[#fcfbf6] text-[#1b1c19] h-screen overflow-hidden flex font-sans relative antialiased selection:bg-[#a6f5b1] selection:text-[#00210a]">
-      {mongoStatus.connected ? (
-        <div className="absolute top-0 w-full bg-[#0f612d] text-white text-[11px] font-mono text-center py-1 z-[100] border-b border-[#005323] flex items-center justify-center gap-2">
-          <Database size={13} /> MongoDB Conectado — Prompts sincronizados via Mongoose
-        </div>
-      ) : (
-        <div className="absolute top-0 w-full bg-[#1b1c19] text-[#b9ffc1] text-[11px] font-mono text-center py-1 z-[100] border-b border-[#0f612d] flex items-center justify-center gap-2">
-          <Database size={13} /> Modo Local Persistente — Adicione MONGODB_URI no .env para conectar ao MongoDB em Nuvem
-        </div>
-      )}
-
       {/* Mobile Sidebar Overlay */}
       {isMobileSidebarOpen && (
          <div 
@@ -158,6 +235,9 @@ export default function App() {
         onOpenPlayground={() => handleOpenPlayground(null)}
         isOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        userName={userName}
+        userEmail={session.user.email ?? ''}
+        onSignOut={handleSignOut}
       />
 
       {/* Main Content Area */}
@@ -216,6 +296,7 @@ export default function App() {
         <div className="flex-1 flex overflow-hidden">
           {/* Feed Central */}
           <PromptList 
+            loading={loading}
             prompts={filteredPrompts}
             folders={folders}
             selectedId={selectedPromptId}
@@ -261,20 +342,7 @@ export default function App() {
         prompt={playgroundPrompt}
       />
 
-      <Toaster 
-        position="bottom-right"
-        toastOptions={{
-          style: {
-            background: '#1b1c19',
-            color: '#ffffff',
-            borderRadius: '12px',
-            fontSize: '13px',
-            fontWeight: 600,
-            padding: '12px 16px',
-            boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)'
-          }
-        }}
-      />
+      <Toaster position="bottom-right" toastOptions={toasterOptions} />
     </div>
   );
 }

@@ -9,8 +9,8 @@ import {
     Folder as FolderIcon,
     Tag,
     ChevronsLeft,
-    Sparkles,
-    Bot
+    Bot,
+    LogOut
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -23,6 +23,9 @@ interface SidebarProps {
   onOpenPlayground: () => void;
   isOpen: boolean;
   onCloseMobile?: () => void;
+  userName: string;
+  userEmail: string;
+  onSignOut: () => void;
 }
 
 export function Sidebar({ 
@@ -34,8 +37,18 @@ export function Sidebar({
   onNewPrompt,
   onOpenPlayground,
   isOpen,
-  onCloseMobile
+  onCloseMobile,
+  userName,
+  userEmail,
+  onSignOut
 }: SidebarProps) {
+  const initials = userName
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(part => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase() || 'U';
   
   const NavItem = ({ 
     icon: Icon, 
@@ -188,14 +201,22 @@ export function Sidebar({
       {/* Footer User Profile */}
       <div className="mt-auto border-t border-[#bfc9bd]/60 pt-4 space-y-2">
         <div className="flex items-center gap-3 px-3 py-2.5 bg-white rounded-2xl border border-[#bfc9bd]/60 shadow-xs hover:border-[#0f612d]/40 transition-all">
-          <div className="w-8 h-8 rounded-full bg-[#dfd8fe] text-[#5f5a7b] flex items-center justify-center font-bold text-xs ring-2 ring-white">
-            JS
+          <div className="w-8 h-8 rounded-full bg-[#dfd8fe] text-[#5f5a7b] flex items-center justify-center font-bold text-xs ring-2 ring-white shrink-0">
+            {initials}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-bold text-[#1b1c19] truncate">Jorge Suss</p>
-            <p className="text-[10px] font-semibold text-[#707a6f] truncate uppercase tracking-wider">Workspace Pro</p>
+            <p className="text-xs font-bold text-[#1b1c19] truncate">{userName}</p>
+            <p className="text-[10px] font-semibold text-[#707a6f] truncate">{userEmail}</p>
           </div>
-          <Sparkles size={15} className="text-[#0f612d] shrink-0" />
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="text-[#707a6f] hover:text-[#ba1a1a] hover:bg-[#ffdad6]/50 p-1.5 rounded-lg transition-all cursor-pointer shrink-0"
+            title="Sair"
+            aria-label="Sair"
+          >
+            <LogOut size={15} />
+          </button>
         </div>
       </div>
     </aside>

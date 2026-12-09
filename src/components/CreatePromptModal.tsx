@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { Prompt, Folder } from '../types';
+import type { SavePromptInput } from '../lib/promptService';
 import { PlusCircle, X, Tag, Code, Heading, List, Save, Image as ImageIcon, Link2, Quote, Blocks, FileText } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { cn } from '../lib/utils';
@@ -13,7 +14,7 @@ import {
 
 interface CreatePromptModalProps {
   onClose: () => void;
-  onSave: (data: any) => void;
+  onSave: (data: SavePromptInput) => Promise<boolean> | void;
   folders: Folder[];
   allTags: string[];
   initialData?: Prompt;
@@ -39,12 +40,19 @@ export function CreatePromptModal({
 
   const [isFavorite, setIsFavorite] = useState(initialData?.is_favorite || false);
   
-  // Creation mode: 'blocks' or 'markdown'
-  const [compositionMode, setCompositionMode] = useState<'blocks' | 'markdown'>('blocks');
+  // Creation mode: 'blocks' or 'markdown' (vem do banco ao editar)
+  const [compositionMode, setCompositionMode] = useState<'blocks' | 'markdown'>(
+    initialData?.composition_mode ?? 'blocks'
+  );
+  const [isSaving, setIsSaving] = useState(false);
   const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   
   // Blocks state
   const [blocks, setBlocks] = useState<PromptBlock[]>(() => {
+    // Blocos salvos no banco (inclui os desativados)
+    if (initialData?.blocks && initialData.blocks.length > 0) {
+      return initialData.blocks.map(b => ({ ...b }));
+    }
     if (initialData?.instructions) {
       const parsed = parseMarkdownToBlocks(initialData.instructions);
       if (parsed.length > 0) return parsed;
@@ -121,7 +129,7 @@ export function CreatePromptModal({
     setTags(tags.filter(t => t !== tagToRemove));
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     let finalInstructions = instructions;
     if (compositionMode === 'blocks') {
       finalInstructions = compileBlocksToMarkdown(blocks);
@@ -132,17 +140,30 @@ export function CreatePromptModal({
       return;
     }
 
-    onSave({
-      id: initialData?.id,
-      name,
-      description,
-      instructions: finalInstructions,
-      folder_id: folderId,
-      new_folder_name: newFolderName,
-      tags,
-      is_favorite: isFavorite,
-      category: null 
-    });
+    if (folderId === 'NEW_FOLDER' && !newFolderName.trim()) {
+      toast.error('Informe o nome da nova pasta.');
+      return;
+    }
+
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await onSave({
+        id: initialData?.id,
+        name,
+        description,
+        composition_mode: compositionMode,
+        blocks: compositionMode === 'blocks' ? blocks : undefined,
+        instructions: compositionMode === 'markdown' ? finalInstructions : undefined,
+        folder_id: folderId,
+        new_folder_name: newFolderName,
+        tags,
+        is_favorite: isFavorite,
+        category: initialData?.category ?? null,
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const insertMarkdown = (prefix: string, suffix = '', defaultText = '') => {
@@ -446,10 +467,11 @@ Parâmetros de entrada:
             </button>
             <button 
               onClick={handleSave}
-              className="px-6 py-2.5 rounded-xl text-xs font-bold bg-[#0f612d] hover:bg-[#005323] text-white transition-all shadow-md active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer" 
+              disabled={isSaving}
+              className="px-6 py-2.5 rounded-xl text-xs font-bold bg-[#0f612d] hover:bg-[#005323] text-white transition-all shadow-md active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 disabled:cursor-wait" 
               type="button"
             >
-              <Save size={16} /> <span>{initialData ? 'Atualizar Prompt' : 'Salvar Prompt'}</span>
+              <Save size={16} /> <span>{isSaving ? 'Salvando...' : initialData ? 'Atualizar Prompt' : 'Salvar Prompt'}</span>
             </button>
           </div>
         </div>
