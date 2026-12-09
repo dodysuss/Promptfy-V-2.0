@@ -4,6 +4,7 @@ import type { Prompt, Folder } from '../types';
 import Markdown from 'react-markdown';
 import { Copy, Edit2, Trash2, Star, Folder as FolderIcon, ChevronLeft, Sparkles, Tag as TagIcon, Play } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import { registerUse } from '../lib/promptService';
 
 interface PromptDetailProps {
   prompt: Prompt | null;
@@ -43,6 +44,7 @@ export function PromptDetail({
 
   const handleCopy = () => {
     navigator.clipboard.writeText(prompt.instructions);
+    void registerUse(prompt.id);
     toast.success('Prompt copiado para a área de transferência!');
   };
 

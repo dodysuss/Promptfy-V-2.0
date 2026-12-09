@@ -5,8 +5,10 @@ import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Copy, Star, Folder as FolderIcon, Sparkles } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import { registerUse } from '../lib/promptService';
 
 interface PromptListProps {
+  loading?: boolean;
   prompts: Prompt[];
   folders: Folder[];
   selectedId: string | null;
@@ -16,6 +18,7 @@ interface PromptListProps {
 }
 
 export function PromptList({ 
+  loading = false,
   prompts, 
   folders, 
   selectedId, 
@@ -34,9 +37,10 @@ export function PromptList({
      title = `Tag: ${activeFilterId}`;
   }
 
-  const handleCopy = (e: React.MouseEvent, text: string) => {
+  const handleCopy = (e: React.MouseEvent, id: string, text: string) => {
     e.stopPropagation();
     navigator.clipboard.writeText(text);
+    void registerUse(id);
     toast.success('Prompt copiado para a área de transferência!');
   };
 
@@ -57,7 +61,9 @@ export function PromptList({
 
       {/* Cards Scrollable Feed */}
       <div className="flex-1 overflow-y-auto px-4 md:px-5 py-4 space-y-3 custom-scrollbar">
-        {prompts.length === 0 ? (
+        {loading ? (
+           <div className="py-16 text-center text-xs font-medium text-[#707a6f]">Carregando sua biblioteca...</div>
+        ) : prompts.length === 0 ? (
            <div className="py-16 px-6 text-center text-[#707a6f] flex flex-col items-center justify-center my-auto rounded-3xl border border-dashed border-[#bfc9bd] bg-white/50">
              <div className="w-14 h-14 bg-[#efeee9] rounded-2xl flex items-center justify-center mb-3.5 shadow-xs">
                 <Sparkles className="text-[#0f612d]" size={24} />
@@ -87,7 +93,7 @@ export function PromptList({
                   isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                 )}>
                   <button 
-                    onClick={(e) => handleCopy(e, prompt.instructions)}
+                    onClick={(e) => handleCopy(e, prompt.id, prompt.instructions)}
                     className="p-1.5 text-[#707a6f] hover:text-[#0f612d] hover:bg-[#a6f5b1]/40 rounded-lg transition-colors cursor-pointer" 
                     title="Copiar prompt"
                   >
